@@ -524,6 +524,220 @@ async def delete_task(project_id: str, task_id: str, current_user: User = Depend
     
     return {"message": "Task deleted successfully"}
 
+# File upload and attachment routes
+@api_router.post("/projects/{project_id}/tasks/{task_id}/attachments")
+async def upload_attachment(project_id: str, task_id: str, file_data: dict, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Check if task exists
+    task = await db.tasks.find_one({"id": task_id, "project_id": project_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Create attachment
+    attachment = TaskAttachment(
+        filename=file_data["filename"],
+        file_type=file_data["file_type"],
+        file_data=file_data["file_data"]
+    )
+    
+    # Add to task attachments
+    result = await db.tasks.update_one(
+        {"id": task_id, "project_id": project_id},
+        {"$push": {"attachments": attachment.dict()}}
+    )
+    
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    return attachment
+
+@api_router.delete("/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}")
+async def delete_attachment(project_id: str, task_id: str, attachment_id: str, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Remove attachment from task
+    result = await db.tasks.update_one(
+        {"id": task_id, "project_id": project_id},
+        {"$pull": {"attachments": {"id": attachment_id}}}
+    )
+    
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Task or attachment not found")
+    
+    return {"message": "Attachment deleted successfully"}
+
+# Export functionality
+@api_router.get("/projects/{project_id}/export/{format}")
+async def export_project(project_id: str, format: str, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Get project tasks
+    tasks = await db.tasks.find({"project_id": project_id}).sort("serial_number", 1).to_list(1000)
+    
+    export_data = {
+        "project": project,
+        "tasks": tasks,
+        "exported_at": datetime.utcnow().isoformat(),
+        "exported_by": current_user.username
+    }
+    
+    if format.lower() == "json":
+        return export_data
+    elif format.lower() == "csv":
+        # Convert to CSV format
+        import io
+        import csv
+        
+        output = io.StringIO()
+        writer = csv.writer(output)
+        
+        # Write header
+        writer.writerow([
+            'Serial', 'Task Name', 'Description', 'Area', 'Assigned To', 
+            'Status', 'Notes', 'References', 'Created At', 'Updated At'
+        ])
+        
+        # Write tasks
+        for task in tasks:
+            writer.writerow([
+                task['serial_number'],
+                task['name'],
+                task.get('description', ''),
+                task['area'],
+                task.get('assigned_username', ''),
+                task['status'],
+                task.get('notes', ''),
+                task.get('references', ''),
+                task['created_at'],
+                task['updated_at']
+            ])
+        
+        csv_content = output.getvalue()
+        output.close()
+        
+        return {
+            "content": csv_content,
+            "filename": f"{project['name']}_tasks.csv",
+            "content_type": "text/csv"
+        }
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported export format")
+
+# Subtask management
+@api_router.post("/projects/{project_id}/tasks/{task_id}/subtasks")
+async def create_subtask(project_id: str, task_id: str, subtask_data: dict, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Check if task exists
+    task = await db.tasks.find_one({"id": task_id, "project_id": project_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Create subtask
+    subtask = SubTask(
+        name=subtask_data["name"],
+        description=subtask_data.get("description"),
+        status=TaskStatus(subtask_data.get("status", "Not Started"))
+    )
+    
+    # Add to task subtasks
+    result = await db.tasks.update_one(
+        {"id": task_id, "project_id": project_id},
+        {"$push": {"subtasks": subtask.dict()}}
+    )
+    
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    return subtask
+
+@api_router.put("/projects/{project_id}/tasks/{task_id}/subtasks/{subtask_id}")
+async def update_subtask(project_id: str, task_id: str, subtask_id: str, subtask_data: dict, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Update subtask in task
+    subtask_data["updated_at"] = datetime.utcnow()
+    
+    result = await db.tasks.update_one(
+        {"id": task_id, "project_id": project_id, "subtasks.id": subtask_id},
+        {"$set": {f"subtasks.$": subtask_data}}
+    )
+    
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Task or subtask not found")
+    
+    return {"message": "Subtask updated successfully"}
+
+@api_router.delete("/projects/{project_id}/tasks/{task_id}/subtasks/{subtask_id}")
+async def delete_subtask(project_id: str, task_id: str, subtask_id: str, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Remove subtask from task
+    result = await db.tasks.update_one(
+        {"id": task_id, "project_id": project_id},
+        {"$pull": {"subtasks": {"id": subtask_id}}}
+    )
+    
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="Task or subtask not found")
+    
+    return {"message": "Subtask deleted successfully"}
+
 # Basic health check
 @api_router.get("/")
 async def root():
