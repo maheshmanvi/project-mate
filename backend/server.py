@@ -736,7 +736,147 @@ async def delete_subtask(project_id: str, task_id: str, subtask_id: str, current
     if result.modified_count == 0:
         raise HTTPException(status_code=404, detail="Task or subtask not found")
     
-    return {"message": "Subtask deleted successfully"}
+# Sharing functionality
+@api_router.post("/projects/{project_id}/share")
+async def create_share_link(project_id: str, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Create a share token
+    share_token = str(uuid.uuid4())
+    share_data = {
+        "project_id": project_id,
+        "share_token": share_token,
+        "created_by": current_user.id,
+        "created_by_username": current_user.username,
+        "created_at": datetime.utcnow(),
+        "access_count": 0
+    }
+    
+    # Store share link in database
+    await db.share_links.insert_one(share_data)
+    
+    return {
+        "share_token": share_token,
+        "share_url": f"/share/{share_token}",
+        "created_at": share_data["created_at"]
+    }
+
+@api_router.get("/share/{share_token}")
+async def get_shared_project(share_token: str):
+    # Find share link
+    share_link = await db.share_links.find_one({"share_token": share_token})
+    if not share_link:
+        raise HTTPException(status_code=404, detail="Share link not found or expired")
+    
+    # Get project
+    project = await db.projects.find_one({"id": share_link["project_id"]})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Get tasks
+    tasks = await db.tasks.find({"project_id": share_link["project_id"]}).sort("serial_number", 1).to_list(1000)
+    
+    # Increment access count
+    await db.share_links.update_one(
+        {"share_token": share_token},
+        {"$inc": {"access_count": 1}}
+    )
+    
+    # Return readonly project data
+    return {
+        "project": {
+            "name": project["name"],
+            "description": project.get("description"),
+            "creator_username": project["creator_username"],
+            "task_count": len(tasks),
+            "completed_tasks": len([t for t in tasks if t["status"] == "Completed"]),
+            "pending_tasks": len([t for t in tasks if t["status"] != "Completed"]),
+            "created_at": project["created_at"],
+            "updated_at": project["updated_at"]
+        },
+        "tasks": [
+            {
+                "serial_number": task["serial_number"],
+                "name": task["name"],
+                "description": task.get("description"),
+                "area": task["area"],
+                "assigned_username": task.get("assigned_username"),
+                "status": task["status"],
+                "notes": task.get("notes"),
+                "references": task.get("references"),
+                "subtasks": task.get("subtasks", []),
+                "created_at": task["created_at"],
+                "updated_at": task["updated_at"]
+            }
+            for task in tasks
+        ],
+        "share_info": {
+            "shared_by": share_link["created_by_username"],
+            "shared_at": share_link["created_at"],
+            "access_count": share_link["access_count"]
+        },
+        "readonly": True
+    }
+
+@api_router.delete("/projects/{project_id}/share/{share_token}")
+async def delete_share_link(project_id: str, share_token: str, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Delete share link
+    result = await db.share_links.delete_one({
+        "share_token": share_token,
+        "project_id": project_id
+    })
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Share link not found")
+    
+    return {"message": "Share link deleted successfully"}
+
+@api_router.get("/projects/{project_id}/share-links")
+async def get_project_share_links(project_id: str, current_user: User = Depends(get_current_user)):
+    # Check project access
+    project = await db.projects.find_one({"id": project_id})
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    has_access = (project["creator_id"] == current_user.id or 
+                  any(member["user_id"] == current_user.id for member in project["members"]))
+    
+    if not has_access:
+        raise HTTPException(status_code=403, detail="No access to this project")
+    
+    # Get all share links for this project
+    share_links = await db.share_links.find({"project_id": project_id}).to_list(100)
+    
+    return [
+        {
+            "share_token": link["share_token"],
+            "share_url": f"/share/{link['share_token']}",
+            "created_by": link["created_by_username"],
+            "created_at": link["created_at"],
+            "access_count": link["access_count"]
+        }
+        for link in share_links
+    ]
 
 # Basic health check
 @api_router.get("/")
