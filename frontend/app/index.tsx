@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
+import { useRouter } from 'expo-router';
 
 const BACKEND_URL = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL || process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -406,6 +407,7 @@ const DashboardScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [showCreateProject, setShowCreateProject] = useState(false);
   const { user, token, logout } = useAuth();
+  const router = useRouter();
 
   useEffect(() => {
     fetchProjects();
@@ -451,7 +453,10 @@ const DashboardScreen: React.FC = () => {
   };
 
   const ProjectCard: React.FC<{ project: Project }> = ({ project }) => (
-    <TouchableOpacity style={styles.projectCard}>
+    <TouchableOpacity 
+      style={styles.projectCard}
+      onPress={() => router.push(`/project/${project.id}`)}
+    >
       <View style={styles.projectHeader}>
         <View style={styles.projectInfo}>
           <Text style={styles.projectName}>{project.name}</Text>
@@ -506,6 +511,26 @@ const DashboardScreen: React.FC = () => {
           <TouchableOpacity style={styles.iconButton} onPress={handleLogout}>
             <Ionicons name="log-out-outline" size={24} color="#FFFFFF" />
           </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Quick Stats */}
+      <View style={styles.quickStats}>
+        <View style={styles.quickStatItem}>
+          <Text style={styles.quickStatNumber}>{projects.length}</Text>
+          <Text style={styles.quickStatLabel}>Projects</Text>
+        </View>
+        <View style={styles.quickStatItem}>
+          <Text style={[styles.quickStatNumber, { color: '#10B981' }]}>
+            {projects.reduce((sum, p) => sum + p.completed_tasks, 0)}
+          </Text>
+          <Text style={styles.quickStatLabel}>Completed</Text>
+        </View>
+        <View style={styles.quickStatItem}>
+          <Text style={[styles.quickStatNumber, { color: '#F59E0B' }]}>
+            {projects.reduce((sum, p) => sum + p.pending_tasks, 0)}
+          </Text>
+          <Text style={styles.quickStatLabel}>Pending</Text>
         </View>
       </View>
 
@@ -867,6 +892,31 @@ const styles = StyleSheet.create({
   iconButton: {
     padding: 8,
     marginLeft: 8,
+  },
+  quickStats: {
+    flexDirection: 'row',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    backgroundColor: '#1F2937',
+    marginHorizontal: 16,
+    marginVertical: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#374151',
+  },
+  quickStatItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  quickStatNumber: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: '#FFFFFF',
+  },
+  quickStatLabel: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginTop: 4,
   },
   sectionHeader: {
     flexDirection: 'row',
