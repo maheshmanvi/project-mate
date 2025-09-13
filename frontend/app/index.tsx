@@ -505,6 +505,12 @@ const DashboardScreen: React.FC = () => {
           <Text style={styles.userName}>{user?.username}</Text>
         </View>
         <View style={styles.headerActions}>
+          <TouchableOpacity 
+            style={styles.iconButton}
+            onPress={() => router.push('/analytics')}
+          >
+            <Ionicons name="analytics-outline" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
           <TouchableOpacity style={styles.iconButton}>
             <Ionicons name="notifications-outline" size={24} color="#FFFFFF" />
           </TouchableOpacity>
